@@ -29,7 +29,7 @@ def generate_hmac_signature(secret_key: str, data: str) -> str:
     ).hexdigest()
 
 async def verify_full_security(request: Request):
-    """Middleware bảo vệ toàn diện: Rate Limit -> Timestamp -> Nonce -> HMAC"""
+    """Middleware bảo vệ toàn diện: Rate Limit -> Timestamp -> HMAC -> Nonce"""
     api_key = request.headers.get("X-API-Key")
     timestamp_str = request.headers.get("X-Timestamp")
     nonce = request.headers.get("X-Nonce")
@@ -73,17 +73,7 @@ async def verify_full_security(request: Request):
             detail=f"Yêu cầu đã hết hạn hoặc sai lệch thời gian quá ±{TIMESTAMP_TOLERANCE_SEC}s (Anti-Replay)"
         )
 
-    # LỚP 3: CHỐNG PHÁT LẠI BẰNG NONCE TRÊN REDIS
-    nonce_key = f"nonce:{api_key}:{nonce}"
-    if redis_client.exists(nonce_key):
-        raise HTTPException(
-            status_code=403,
-            detail="Phát hiện tấn công phát lại (Replay Attack): Nonce đã được sử dụng!"
-        )
-    # Lưu Nonce vào Redis để đánh dấu đã dùng
-    redis_client.setex(nonce_key, NONCE_TTL_SEC, "used")
-
-    # LỚP 4: XÁC THỰC CHỮ KÝ TOÀN VẸN HMAC-SHA256
+    # LỚP 3: XÁC THỰC CHỮ KÝ TOÀN VẸN HMAC-SHA256
     body_bytes = await request.body()
     body_str = body_bytes.decode("utf-8") if body_bytes else ""
 
@@ -101,6 +91,16 @@ async def verify_full_security(request: Request):
             status_code=401,
             detail="Chữ ký HMAC không khớp! Dữ liệu đã bị thay đổi hoặc sai Secret Key."
         )
+    
+    # LỚP 4: CHỐNG PHÁT LẠI BẰNG NONCE TRÊN REDIS
+    nonce_key = f"nonce:{api_key}:{nonce}"
+    if redis_client.exists(nonce_key):
+        raise HTTPException(
+            status_code=403,
+            detail="Phát hiện tấn công phát lại (Replay Attack): Nonce đã được sử dụng!"
+        )
+    # Lưu Nonce vào Redis để đánh dấu đã dùng
+    redis_client.setex(nonce_key, NONCE_TTL_SEC, "used")
 
     return {
         "api_key": api_key,
